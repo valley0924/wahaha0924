@@ -1,0 +1,44 @@
+{
+  "name": "wahaha-bms-v9.0",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port 3000",
+    "build": "vite build",
+    "preview": "vite preview --port 3000",
+    "server": "cd server && npm start",
+    "server:dev": "cd server && npm run dev",
+    "dev:all": "concurrently --kill-others-on-fail --names \"FRONTEND,BACKEND\" \"npm run dev\" \"npm run server\"",
+    "dev:all:hot": "concurrently --kill-others-on-fail --names \"FRONTEND,BACKEND\" \"npm run dev\" \"npm run server:dev\"",
+    "install:all": "npm install && cd server && npm install",
+    "start": "npm run dev:all",
+    "check-ports": "node -e \"console.log('检查端口占用情况...'); const {execSync} = require('child_process'); try { execSync('netstat -ano | findstr :3000', {stdio: 'inherit'}); } catch(e) { console.log('端口3000未被占用'); } try { execSync('netstat -ano | findstr :3002', {stdio: 'inherit'}); } catch(e) { console.log('端口3002未被占用'); }\"",
+    "kill-ports": "node -e \"console.log('结束占用端口的进程...'); const {execSync} = require('child_process'); try { const pids = execSync('netstat -ano | findstr :3000', {encoding: 'utf8'}).split('\\n').filter(l => l.includes(':3000')).map(l => l.trim().split(/\\s+/).pop()).filter(p => p); pids.forEach(pid => { try { execSync(`taskkill /F /PID ${pid}`, {stdio: 'inherit'}); } catch(e) {} }); } catch(e) { console.log('端口3000无需处理'); } try { const pids2 = execSync('netstat -ano | findstr :3002', {encoding: 'utf8'}).split('\\n').filter(l => l.includes(':3002')).map(l => l.trim().split(/\\s+/).pop()).filter(p => p); pids2.forEach(pid => { try { execSync(`taskkill /F /PID ${pid}`, {stdio: 'inherit'}); } catch(e) {} }); } catch(e) { console.log('端口3002无需处理'); }\"",
+    "quick-start": "node quick-start.cjs",
+    "status": "node scripts/start-checker.cjs check",
+    "setup": "node scripts/start-checker.cjs install && node scripts/start-checker.cjs kill"
+  },
+  "dependencies": {
+    "@google/genai": "^1.31.0",
+    "cors": "^2.8.5",
+    "express": "^5.2.1",
+    "form-data": "^4.0.5",
+    "lucide-react": "^0.556.0",
+    "multer": "^1.4.5-lts.1",
+    "mysql2": "^3.15.3",
+    "node-fetch": "^3.3.2",
+    "react": "^19.2.1",
+    "react-dom": "^19.2.1",
+    "react-router-dom": "^7.10.1",
+    "recharts": "^3.5.1",
+    "xlsx": "^0.18.5"
+  },
+  "devDependencies": {
+    "@types/node": "^22.14.0",
+    "@vitejs/plugin-react": "^5.0.0",
+    "concurrently": "^8.2.2",
+    "typescript": "~5.8.2",
+    "vite": "^6.2.0"
+  }
+}
