@@ -243,6 +243,118 @@ app.delete('/api/waybills/:id', asyncHandler(async (req, res) => {
   }
 }));
 
+// 更新回单信息接口
+app.put('/api/waybills/:id/receipt', asyncHandler(async (req, res) => {
+  const connection = await pool.getConnection();
+
+  try {
+    const { id } = req.params;
+    const {
+      receiptDate,
+      receiptStatus,
+      receiptImageName,
+      receiptImageUrl,
+      cargoHasDamage,
+      cargoDamageDeductTarget,
+      cargoDamageAmount,
+      receiptExpressFee
+    } = req.body;
+
+    if (!id || isNaN(parseInt(id))) {
+      return res.status(400).json(errorResponse('无效的运单ID', 400));
+    }
+
+    // 验证必填字段
+    if (!receiptDate || !receiptStatus) {
+      return res.status(400).json(errorResponse('回单日期和状态为必填字段', 400));
+    }
+
+    await connection.beginTransaction();
+
+    // 检查记录是否存在
+    const [exists] = await connection.execute('SELECT id, transportId FROM waybill WHERE id = ?', [id]);
+
+    if (exists.length === 0) {
+      await connection.rollback();
+      return res.status(404).json(errorResponse('运单不存在', 404));
+    }
+
+    // 构建更新字段
+    const updateFields = [];
+    const updateValues = [];
+
+    // 基础回单信息
+    updateFields.push('receiptDate = ?');
+    updateValues.push(receiptDate);
+
+    updateFields.push('receiptStatus = ?');
+    updateValues.push(receiptStatus);
+
+    if (receiptImageName !== undefined) {
+      updateFields.push('receiptImageName = ?');
+      updateValues.push(receiptImageName);
+    }
+
+    if (receiptImageUrl !== undefined) {
+      updateFields.push('receiptImageUrl = ?');
+      updateValues.push(receiptImageUrl);
+    }
+
+    // 货损处理信息
+    if (cargoHasDamage !== undefined) {
+      updateFields.push('cargoHasDamage = ?');
+      updateValues.push(cargoHasDamage);
+    }
+
+    if (cargoDamageDeductTarget !== undefined) {
+      updateFields.push('cargoDamageDeductTarget = ?');
+      updateValues.push(cargoDamageDeductTarget);
+    }
+
+    if (cargoDamageAmount !== undefined) {
+      updateFields.push('cargoDamageAmount = ?');
+      updateValues.push(cargoDamageAmount);
+    }
+
+    // 快递费信息
+    if (receiptExpressFee !== undefined) {
+      updateFields.push('receiptExpressFee = ?');
+      updateValues.push(receiptExpressFee);
+    }
+
+    if (updateFields.length === 0) {
+      await connection.rollback();
+      return res.status(400).json(errorResponse('没有提供需要更新的字段', 400));
+    }
+
+    updateValues.push(id);
+
+    const updateQuery = `
+      UPDATE waybill
+      SET ${updateFields.join(', ')}
+      WHERE id = ?
+    `;
+
+    const [result] = await connection.execute(updateQuery, updateValues);
+
+    await connection.commit();
+
+    res.json(successResponse({
+      updatedId: parseInt(id),
+      transportId: exists[0].transportId,
+      affectedRows: result.affectedRows,
+      updatedFields: updateFields
+    }, '回单信息更新成功'));
+
+  } catch (error) {
+    await connection.rollback();
+    console.error('回单信息更新错误:', error);
+    res.status(500).json(errorResponse('回单信息更新失败', 500, error.message));
+  } finally {
+    connection.release();
+  }
+}));
+
 // 数据库健康检查接口
 app.get('/api/health/db', asyncHandler(async (req, res) => {
   const connection = await pool.getConnection();
