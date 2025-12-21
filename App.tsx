@@ -9,7 +9,7 @@ import WaybillManagement from './pages/WaybillManagement';
 import PaymentSettlement from './pages/PaymentSettlement';
 import ValueCalculation from './pages/ValueCalculation';
 import ERPData from './pages/ERPData';
-import BasePriceManagement from './pages/BasePriceManagement';
+
 
 import Finance from './pages/Finance';
 import Statistics from './pages/Statistics';
@@ -127,8 +127,7 @@ const App: React.FC = () => {
                 <Route path="/finance" element={<Finance />} />
                 <Route path="/statistics" element={<Statistics />} />
 
-                {/* 基价管理等其他功能 */}
-                <Route path="/baseprice" element={<BasePriceManagement />} />
+
 
                 <Route path="*" element={<Navigate to="/" replace />} />
               </Routes>

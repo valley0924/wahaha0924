@@ -796,6 +796,200 @@ app.put('/api/freight/:route_code', asyncHandler(async (req, res) => {
   }
 }));
 
+// 产值计算接口
+app.post('/api/calculate/output', asyncHandler(async (req, res) => {
+  const connection = await pool.getConnection();
+
+  try {
+    await connection.beginTransaction();
+
+    // 第1步：获取所有运单数据
+    const [waybills] = await connection.execute(`
+      SELECT id, transportId, routeCode, r3DeliveryNo, assignedDriverTime, weight,
+             groupKey, summaryUnitPrice, singleProductValue
+      FROM waybill
+      WHERE routeCode IS NOT NULL AND assignedDriverTime IS NOT NULL
+      ORDER BY assignedDriverTime DESC
+    `);
+
+    if (waybills.length === 0) {
+      await connection.rollback();
+      return res.status(400).json(errorResponse('没有找到有效的运单数据', 400));
+    }
+
+    // 第2步：获取运价基础数据
+    const [priceData] = await connection.execute(`
+      SELECT route_code, route_desc, price_5t_below, price_9t_below,
+             price_12t_below, price_22t_below, price_22t_above
+      FROM freight_price_base
+    `);
+
+    // 转换为Map以便快速查找
+    const priceMap = new Map();
+    priceData.forEach(row => {
+      const priceRanges = [
+        { minWeight: 0, maxWeight: 5, pricePerTon: row.price_5t_below },
+        { minWeight: 5, maxWeight: 9, pricePerTon: row.price_9t_below },
+        { minWeight: 9, maxWeight: 12, pricePerTon: row.price_12t_below },
+        { minWeight: 12, maxWeight: 22, pricePerTon: row.price_22t_below },
+        { minWeight: 22, maxWeight: null, pricePerTon: row.price_22t_above }
+      ].filter(range => range.pricePerTon !== null);
+
+      priceMap.set(row.route_code, {
+        routeDesc: row.route_desc,
+        priceRanges: priceRanges
+      });
+    });
+
+    // 第3步：按分组键分组并计算
+    const groups = new Map();
+    waybills.forEach(waybill => {
+      // 生成分组键：日期_路线代码_R3单号
+      let assignedDate = 'UNKNOWN';
+      if (waybill.assignedDriverTime) {
+        try {
+          // 处理日期对象或日期字符串
+          let dateObj;
+          if (waybill.assignedDriverTime instanceof Date) {
+            dateObj = waybill.assignedDriverTime;
+          } else {
+            dateObj = new Date(waybill.assignedDriverTime);
+          }
+
+          // 格式化为YYYY-MM-DD
+          assignedDate = dateObj.toISOString().split('T')[0];
+        } catch (error) {
+          console.warn('日期解析失败:', waybill.assignedDriverTime, error);
+          assignedDate = 'UNKNOWN';
+        }
+      }
+
+      const routeCode = waybill.routeCode || 'UNKNOWN';
+      const r3No = waybill.r3DeliveryNo || 'UNKNOWN';
+      const groupKey = `${assignedDate}_${routeCode}_${r3No}`;
+
+      if (!groups.has(groupKey)) {
+        groups.set(groupKey, []);
+      }
+      groups.get(groupKey).push(waybill);
+    });
+
+    let totalCalculated = 0;
+    let totalUpdated = 0;
+    const calculationResults = [];
+    const missingPriceRoutes = new Set();
+
+    // 第4步：为每个分组计算产值
+    for (const [groupKey, groupWaybills] of groups) {
+      // 计算同组总重量
+      const totalWeight = groupWaybills.reduce((sum, w) => sum + (parseFloat(w.weight) || 0), 0);
+
+      // 提取路线代码（从分组键中）
+      const routeCode = groupKey.split('_')[1];
+      const contract = priceMap.get(routeCode);
+
+      let summaryUnitPrice = null;
+      let totalValue = 0;
+
+      if (contract) {
+        // 根据总重量匹配价格档位
+        const sortedRanges = contract.priceRanges.sort((a, b) => a.minWeight - b.minWeight);
+        for (const range of sortedRanges) {
+          const withinMin = totalWeight >= range.minWeight;
+          const withinMax = range.maxWeight === null || totalWeight <= range.maxWeight;
+
+          if (withinMin && withinMax) {
+            summaryUnitPrice = range.pricePerTon;
+            break;
+          }
+        }
+      } else {
+        // 记录缺失价格的线路
+        missingPriceRoutes.add(routeCode);
+        console.log(`⚠️ 线路 ${routeCode} 未找到运价数据，分组总重量: ${totalWeight.toFixed(2)} 吨`);
+      }
+
+      // 计算每条运单的产值并更新数据库
+      for (const waybill of groupWaybills) {
+        const singleValue = summaryUnitPrice ? summaryUnitPrice * (parseFloat(waybill.weight) || 0) : null;
+        totalValue += singleValue || 0;
+
+        // 更新运单的产值信息
+        await connection.execute(`
+          UPDATE waybill SET
+            groupKey = ?,
+            summaryUnitPrice = ?,
+            singleProductValue = ?,
+            importDate = importDate
+          WHERE id = ?
+        `, [groupKey, summaryUnitPrice, singleValue, waybill.id]);
+
+        totalUpdated++;
+      }
+
+      totalCalculated++;
+      calculationResults.push({
+        groupKey,
+        count: groupWaybills.length,
+        totalWeight: parseFloat(totalWeight.toFixed(2)),
+        routeCode,
+        summaryUnitPrice,
+        totalValue: parseFloat(totalValue.toFixed(2)),
+        hasMatchedContract: !!contract
+      });
+    }
+
+    await connection.commit();
+
+    // 第5步：获取更新后的运单数据
+    const [updatedWaybills] = await connection.execute(`
+      SELECT id, transportId, routeCode, r3DeliveryNo, assignedDriverTime, weight,
+             groupKey, summaryUnitPrice, singleProductValue, companyName, status,
+             quantity, importDate, receiptDate, receiptStatus
+      FROM waybill
+      WHERE routeCode IS NOT NULL AND assignedDriverTime IS NOT NULL
+      ORDER BY assignedDriverTime DESC
+    `);
+
+    // 第6步：返回计算结果统计
+    const missingPriceDetails = [];
+    for (const routeCode of missingPriceRoutes) {
+      // 获取该线路的运单数量和总重量
+      const routeWaybills = waybills.filter(w => w.routeCode === routeCode);
+      const routeTotalWeight = routeWaybills.reduce((sum, w) => sum + (parseFloat(w.weight) || 0), 0);
+      missingPriceDetails.push({
+        routeCode,
+        waybillCount: routeWaybills.length,
+        totalWeight: parseFloat(routeTotalWeight.toFixed(2))
+      });
+    }
+
+    const summary = {
+      totalGroups: groups.size,
+      totalWaybills: waybills.length,
+      calculatedGroups: totalCalculated,
+      updatedRecords: totalUpdated,
+      successRate: groups.size > 0 ? ((totalCalculated / groups.size) * 100).toFixed(2) + '%' : '0%',
+      missingPriceRoutes: Array.from(missingPriceRoutes),
+      missingPriceCount: missingPriceRoutes.size,
+      missingPriceDetails
+    };
+
+    res.json(successResponse({
+      summary,
+      results: calculationResults.slice(0, 50), // 只返回前50个分组结果
+      waybills: updatedWaybills // 返回更新后的运单数据
+    }, `产值计算完成，共处理 ${totalCalculated} 个分组，更新 ${totalUpdated} 条记录${missingPriceRoutes.size > 0 ? `，发现 ${missingPriceRoutes.size} 个无价格配置的线路` : ''}`));
+
+  } catch (error) {
+    await connection.rollback();
+    console.error('产值计算错误:', error);
+    res.status(500).json(errorResponse('产值计算失败', 500, error.message));
+  } finally {
+    connection.release();
+  }
+}));
+
 // 文件上传错误处理
 app.use((error, req, res, next) => {
   if (error instanceof multer.MulterError) {

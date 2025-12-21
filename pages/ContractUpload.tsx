@@ -10,6 +10,13 @@ const ContractUpload: React.FC = () => {
   const [log, setLog] = useState<string[]>([]);
   const [uploadedFile, setUploadedFile] = useState<string | null>(null);
 
+  // 分页和排序状态
+  const [currentPage, setCurrentPage] = useState(1);
+  const [sortBy, setSortBy] = useState('route_code');
+  const [sortOrder, setSortOrder] = useState<'ASC' | 'DESC'>('ASC');
+  const [pagination, setPagination] = useState<any>(null);
+  const [limit] = useState(20);
+
   // Form state for adding new contract
   const [showForm, setShowForm] = useState(false);
   const [formData, setFormData] = useState({
@@ -28,7 +35,19 @@ const ContractUpload: React.FC = () => {
   const fetchContracts = async () => {
     try {
       setLoading(true);
-      const response = await fetch('http://localhost:3005/api/freight/list');
+      // 构建查询参数
+      const params = new URLSearchParams({
+        page: currentPage.toString(),
+        limit: limit.toString(),
+        sortBy,
+        sortOrder
+      });
+
+      if (searchTerm.trim()) {
+        params.append('search', searchTerm.trim());
+      }
+
+      const response = await fetch(`http://localhost:3005/api/freight/list?${params}`);
       const result = await response.json();
 
       if (result.success && result.data.records) {
@@ -48,6 +67,7 @@ const ContractUpload: React.FC = () => {
           createdBy: 'System'
         }));
         setContracts(convertedContracts);
+        setPagination(result.data.pagination);
       }
     } catch (error) {
       console.error('获取数据失败:', error);
@@ -59,7 +79,39 @@ const ContractUpload: React.FC = () => {
   // 组件加载时获取数据
   useEffect(() => {
     fetchContracts();
-  }, []);
+  }, [currentPage, sortBy, sortOrder]);
+
+  // 搜索处理
+  const handleSearch = () => {
+    setCurrentPage(1);
+    fetchContracts();
+  };
+
+  // 排序处理
+  const handleSort = (field: string) => {
+    if (sortBy === field) {
+      setSortOrder(sortOrder === 'ASC' ? 'DESC' : 'ASC');
+    } else {
+      setSortBy(field);
+      setSortOrder('ASC');
+    }
+    setCurrentPage(1);
+  };
+
+  // 分页处理
+  const handlePageChange = (page: number) => {
+    setCurrentPage(page);
+  };
+
+  // 排序图标组件
+  const SortIcon = ({ field }: { field: string }) => {
+    if (sortBy !== field) return null;
+    return (
+      <span className="ml-1">
+        {sortOrder === 'ASC' ? '↑' : '↓'}
+      </span>
+    );
+  };
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     if (!e.target.files || e.target.files.length === 0) return;
@@ -408,14 +460,23 @@ const ContractUpload: React.FC = () => {
               type="search"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
+              onKeyPress={(e) => e.key === 'Enter' && handleSearch()}
               placeholder="搜索：线路代码、线路名称或价格"
               className="px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
             />
             <button
-              onClick={() => setSearchTerm('')}
+              onClick={handleSearch}
+              className="px-3 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
+            >
+              搜索
+            </button>
+            <button
+              onClick={() => { setSearchTerm(''); setCurrentPage(1); fetchContracts(); }}
               className="px-3 py-2 border border-slate-300 rounded-lg text-sm hover:bg-slate-50"
               title="清除搜索"
-            >清除</button>
+            >
+              清除
+            </button>
           </div>
         </div>
 
@@ -424,40 +485,59 @@ const ContractUpload: React.FC = () => {
             <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600 mx-auto mb-4"></div>
             <p className="text-slate-500">加载中...</p>
           </div>
-        ) : (() => {
-          const q = searchTerm.trim().toLowerCase();
-          const filtered = q
-            ? (contracts || []).filter(c => {
-                if (!c) return false;
-                const code = String(c.routeCode || '').toLowerCase();
-                const name = String(c.routeName || '').toLowerCase();
-                if (code.includes(q) || name.includes(q)) return true;
-                return (c.priceRanges || []).some(pr => {
-                  const desc = String(pr.description || '').toLowerCase();
-                  if (desc.includes(q)) return true;
-                  const num = String(pr.pricePerTon || '').toLowerCase();
-                  return num.includes(q);
-                });
-              })
-            : (contracts || []);
-
-          return filtered && filtered.length > 0 ? (
+        ) : contracts.length > 0 ? (
+          <>
             <div className="overflow-x-auto">
               <table className="w-full border-collapse text-sm">
                 <thead>
                   <tr className="bg-slate-100 border-b-2 border-slate-300">
-                    <th className="border border-slate-300 px-4 py-3 text-left font-semibold">路线代码</th>
-                    <th className="border border-slate-300 px-4 py-3 text-left font-semibold">线路描述</th>
-                    <th className="border border-slate-300 px-4 py-3 text-center font-semibold">5吨以下</th>
-                    <th className="border border-slate-300 px-4 py-3 text-center font-semibold">9吨以下</th>
-                    <th className="border border-slate-300 px-4 py-3 text-center font-semibold">12吨以下</th>
-                    <th className="border border-slate-300 px-4 py-3 text-center font-semibold">22吨以下</th>
-                    <th className="border border-slate-300 px-4 py-3 text-center font-semibold">22吨以上</th>
+                    <th
+                      className="border border-slate-300 px-4 py-3 text-left font-semibold cursor-pointer hover:bg-slate-200"
+                      onClick={() => handleSort('route_code')}
+                    >
+                      路线代码 <SortIcon field="route_code" />
+                    </th>
+                    <th
+                      className="border border-slate-300 px-4 py-3 text-left font-semibold cursor-pointer hover:bg-slate-200"
+                      onClick={() => handleSort('route_desc')}
+                    >
+                      线路描述 <SortIcon field="route_desc" />
+                    </th>
+                    <th
+                      className="border border-slate-300 px-4 py-3 text-center font-semibold cursor-pointer hover:bg-slate-200"
+                      onClick={() => handleSort('price_5t_below')}
+                    >
+                      5吨以下 <SortIcon field="price_5t_below" />
+                    </th>
+                    <th
+                      className="border border-slate-300 px-4 py-3 text-center font-semibold cursor-pointer hover:bg-slate-200"
+                      onClick={() => handleSort('price_9t_below')}
+                    >
+                      9吨以下 <SortIcon field="price_9t_below" />
+                    </th>
+                    <th
+                      className="border border-slate-300 px-4 py-3 text-center font-semibold cursor-pointer hover:bg-slate-200"
+                      onClick={() => handleSort('price_12t_below')}
+                    >
+                      12吨以下 <SortIcon field="price_12t_below" />
+                    </th>
+                    <th
+                      className="border border-slate-300 px-4 py-3 text-center font-semibold cursor-pointer hover:bg-slate-200"
+                      onClick={() => handleSort('price_22t_below')}
+                    >
+                      22吨以下 <SortIcon field="price_22t_below" />
+                    </th>
+                    <th
+                      className="border border-slate-300 px-4 py-3 text-center font-semibold cursor-pointer hover:bg-slate-200"
+                      onClick={() => handleSort('price_22t_above')}
+                    >
+                      22吨以上 <SortIcon field="price_22t_above" />
+                    </th>
                     <th className="border border-slate-300 px-4 py-3 text-center font-semibold">操作</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {filtered.map((contract) => {
+                  {contracts.map((contract) => {
                     // 按标准顺序建立价格映射: 5吨, 9吨, 12吨, 22吨, 22+
                     const priceMap: { [key: string]: number } = {};
                     contract.priceRanges.forEach(pr => {
@@ -471,11 +551,11 @@ const ContractUpload: React.FC = () => {
                       <tr key={contract.id} className="border-b border-slate-200 hover:bg-slate-50">
                         <td className="border border-slate-300 px-4 py-3 font-semibold text-slate-800">{contract.routeCode}</td>
                         <td className="border border-slate-300 px-4 py-3 text-slate-700">{contract.routeName || '-'}</td>
-                        <td className="border border-slate-300 px-4 py-3 text-center">{priceMap['5'] !== undefined ? priceMap['5'].toFixed(2) : '-'}</td>
-                        <td className="border border-slate-300 px-4 py-3 text-center">{priceMap['9'] !== undefined ? priceMap['9'].toFixed(2) : '-'}</td>
-                        <td className="border border-slate-300 px-4 py-3 text-center">{priceMap['12'] !== undefined ? priceMap['12'].toFixed(2) : '-'}</td>
-                        <td className="border border-slate-300 px-4 py-3 text-center">{priceMap['22'] !== undefined ? priceMap['22'].toFixed(2) : '-'}</td>
-                        <td className="border border-slate-300 px-4 py-3 text-center">{priceMap['22+'] !== undefined ? priceMap['22+'].toFixed(2) : '-'}</td>
+                        <td className="border border-slate-300 px-4 py-3 text-center">{priceMap['5'] !== undefined ? `¥${priceMap['5'].toFixed(2)}` : '-'}</td>
+                        <td className="border border-slate-300 px-4 py-3 text-center">{priceMap['9'] !== undefined ? `¥${priceMap['9'].toFixed(2)}` : '-'}</td>
+                        <td className="border border-slate-300 px-4 py-3 text-center">{priceMap['12'] !== undefined ? `¥${priceMap['12'].toFixed(2)}` : '-'}</td>
+                        <td className="border border-slate-300 px-4 py-3 text-center">{priceMap['22'] !== undefined ? `¥${priceMap['22'].toFixed(2)}` : '-'}</td>
+                        <td className="border border-slate-300 px-4 py-3 text-center">{priceMap['22+'] !== undefined ? `¥${priceMap['22+'].toFixed(2)}` : '-'}</td>
                         <td className="border border-slate-300 px-4 py-3 text-center">
                           <button
                             onClick={() => handleDeleteContract(contract.routeCode)}
@@ -491,14 +571,59 @@ const ContractUpload: React.FC = () => {
                 </tbody>
               </table>
             </div>
-          ) : (
-            <div className="text-center py-12 text-slate-500">
-              <FileText className="mx-auto mb-3 text-slate-300" size={40} />
-              <p className="font-medium mb-1">暂无价格数据</p>
-              <p className="text-sm">请上传文件或手动添加价格数据</p>
-            </div>
-          );
-        })()}
+
+            {/* 分页 */}
+            {pagination && pagination.totalPages > 1 && (
+              <div className="flex items-center justify-between mt-4">
+                <div className="text-sm text-slate-500">
+                  显示 {((pagination.currentPage - 1) * pagination.recordsPerPage) + 1} 到 {Math.min(pagination.currentPage * pagination.recordsPerPage, pagination.totalRecords)} 条，共 {pagination.totalRecords} 条
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    onClick={() => handlePageChange(pagination.currentPage - 1)}
+                    disabled={!pagination.hasPrevPage}
+                    className="px-3 py-1 text-sm border border-slate-300 rounded-md disabled:opacity-50 disabled:cursor-not-allowed hover:bg-slate-50"
+                  >
+                    上一页
+                  </button>
+
+                  {/* 页码按钮 */}
+                  {Array.from({ length: Math.min(5, pagination.totalPages) }, (_, i) => {
+                    const pageNum = Math.max(1, Math.min(pagination.totalPages - 4, pagination.currentPage - 2)) + i;
+                    if (pageNum > pagination.totalPages) return null;
+                    return (
+                      <button
+                        key={pageNum}
+                        onClick={() => handlePageChange(pageNum)}
+                        className={`px-3 py-1 text-sm border rounded-md ${
+                          pageNum === pagination.currentPage
+                            ? 'bg-blue-600 text-white border-blue-600'
+                            : 'border-slate-300 hover:bg-slate-50'
+                        }`}
+                      >
+                        {pageNum}
+                      </button>
+                    );
+                  })}
+
+                  <button
+                    onClick={() => handlePageChange(pagination.currentPage + 1)}
+                    disabled={!pagination.hasNextPage}
+                    className="px-3 py-1 text-sm border border-slate-300 rounded-md disabled:opacity-50 disabled:cursor-not-allowed hover:bg-slate-50"
+                  >
+                    下一页
+                  </button>
+                </div>
+              </div>
+            )}
+          </>
+        ) : (
+          <div className="text-center py-12 text-slate-500">
+            <FileText className="mx-auto mb-3 text-slate-300" size={40} />
+            <p className="font-medium mb-1">暂无价格数据</p>
+            <p className="text-sm">请上传文件或手动添加价格数据</p>
+          </div>
+        )}
       </div>
     </div>
   );

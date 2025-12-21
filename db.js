@@ -8,7 +8,7 @@ export const DB_CONFIG = {
   host: 'localhost',        // 本地MySQL固定值，不用改
   port: 3306,               // MySQL默认端口，确认没改就不用动
   user: 'root',             // 用root账号（你刚设置密码的账号）
-  password: 'wahaha092425', // 你指定的root新密码，原样填
+  password: 'tp0924', // 你指定的root新密码，原样填
   database: 'database_wahaha0924', // 你刚创建的数据库名
   connectTimeout: 10000,    // 连接超时10秒，避免卡死
   charset: 'utf8mb4',       // 解决中文乱码，不用改

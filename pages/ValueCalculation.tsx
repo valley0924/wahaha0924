@@ -1,30 +1,15 @@
-/**
- * 产值计算模块 (V10.0)
- * 
- * 功能：
- * 1. 按"指派司机时间的日期 + 线路代码 + R3送货单单号"分组
- * 2. 汇总取价和单单产值计算
- * 3. 分组统计和校验
- * 4. 支持手动触发重新计算
- */
-
-import React, { useState, useContext, useMemo } from 'react';
+import React, { useState, useMemo, useContext } from 'react';
+import { RefreshCw, Calculator, AlertTriangle, BarChart3, CheckCircle } from 'lucide-react';
 import { AppContext } from '../App';
-import {
-  calculateWaybillValues,
-  getGroupStatistics,
-  validateCalculations,
-  GroupStatistics,
-  ValidationResult,
-} from '../services/valueCalculationService';
-import {
-  Calculator, RefreshCw, AlertTriangle, CheckCircle, TrendingUp, BarChart3
-} from 'lucide-react';
+import { GroupStatistics, ValidationResult } from '../types';
+import { getGroupStatistics, validateCalculations } from '../services/valueCalculationService';
+import { valueCalculationApi } from '../services/apiService';
 
 const ValueCalculation: React.FC = () => {
   const context = useContext(AppContext);
   const [isCalculating, setIsCalculating] = useState(false);
   const [showStats, setShowStats] = useState(false);
+  const [calculationResult, setCalculationResult] = useState<any>(null);
 
   if (!context) return null;
   const { waybills, setWaybills, contracts } = context;
@@ -35,12 +20,26 @@ const ValueCalculation: React.FC = () => {
   const handleRecalculate = async () => {
     setIsCalculating(true);
     try {
-      // 调用计算服务
-      const calculatedWaybills = calculateWaybillValues(waybills, contracts);
-      setWaybills(calculatedWaybills);
+      // 调用后端API进行计算
+      const response = await valueCalculationApi.recalculateOutput();
+      
+      if (response.success && response.data.waybills) {
+        // 更新运单数据
+        setWaybills(response.data.waybills);
+        setCalculationResult(response.data);
+        
+        // 如果有缺失价格的线路，显示详细提示
+        if (response.data.summary && response.data.summary.missingPriceRoutes && response.data.summary.missingPriceRoutes.length > 0) {
+          const missingRoutes = response.data.summary.missingPriceRoutes.join(', ');
+          alert(`产值计算完成！\n\n⚠️ 发现 ${response.data.summary.missingPriceCount} 个线路无价格配置：\n${missingRoutes}\n\n请前往"运价管理"页面添加这些线路的价格数据。`);
+        }
+      }
       
       // 短暂延迟以显示加载动画
       await new Promise(resolve => setTimeout(resolve, 300));
+    } catch (error) {
+      console.error('产值计算失败:', error);
+      alert('产值计算失败，请查看控制台了解详细信息');
     } finally {
       setIsCalculating(false);
     }
@@ -99,13 +98,16 @@ const ValueCalculation: React.FC = () => {
       {!validationResult.isValid && (
         <div className="bg-yellow-50 border border-yellow-300 rounded-lg p-4 flex items-start space-x-3">
           <AlertTriangle className="text-yellow-600 flex-shrink-0 mt-0.5" size={20} />
-          <div>
+          <div className="flex-1">
             <p className="text-sm font-semibold text-yellow-800">
               ⚠️ 存在未配置价格的线路
             </p>
             {validationResult.messages.map((msg, i) => (
               <p key={i} className="text-sm text-yellow-700 mt-1">{msg}</p>
             ))}
+            <div className="mt-3">
+              <p className="text-xs text-yellow-600">请前往"运价管理"页面添加以下线路的价格数据</p>
+            </div>
           </div>
         </div>
       )}
@@ -175,7 +177,10 @@ const ValueCalculation: React.FC = () => {
                       {stat.summaryUnitPrice !== null ? (
                         <span className="font-bold text-green-600">¥{stat.summaryUnitPrice.toFixed(2)}</span>
                       ) : (
-                        <span className="text-red-600">无匹配价格</span>
+                        <div>
+                          <span className="text-red-600">无匹配价格</span>
+                          <p className="text-xs text-slate-500">线路: {stat.routeCode}</p>
+                        </div>
                       )}
                     </td>
                     <td className="px-4 py-3 text-right">
@@ -205,6 +210,62 @@ const ValueCalculation: React.FC = () => {
           </div>
         )}
       </div>
+
+      {/* 计算结果摘要 */}
+      {calculationResult && calculationResult.summary && (
+        <div className="bg-green-50 border border-green-200 rounded-lg p-4">
+          <h4 className="font-semibold text-green-900 mb-2 flex items-center">
+            <CheckCircle className="mr-2" size={18} />
+            计算结果摘要
+          </h4>
+          <div className="grid grid-cols-2 gap-4 text-sm text-green-800">
+            <div>
+              <p>总分组数: {calculationResult.summary.totalGroups}</p>
+              <p>成功分组数: {calculationResult.summary.calculatedGroups}</p>
+              <p>成功率: {calculationResult.summary.successRate}</p>
+            </div>
+            <div>
+              <p>处理运单数: {calculationResult.summary.totalWaybills}</p>
+              <p>更新记录数: {calculationResult.summary.updatedRecords}</p>
+            </div>
+          </div>
+          {calculationResult.summary.missingPriceCount > 0 && (
+            <div className="mt-3 p-2 bg-yellow-100 rounded">
+              <p className="text-xs font-semibold text-yellow-800">⚠️ 缺失价格的线路 ({calculationResult.summary.missingPriceCount}个):</p>
+              <div className="flex flex-wrap gap-1 mt-1">
+                {calculationResult.summary.missingPriceRoutes.map((route: string) => (
+                  <span key={route} className="px-2 py-1 bg-yellow-200 text-yellow-800 text-xs rounded">
+                    {route}
+                  </span>
+                ))}
+              </div>
+              {calculationResult.summary.missingPriceDetails && calculationResult.summary.missingPriceDetails.length > 0 && (
+                <div className="mt-2 text-xs text-yellow-700">
+                  <p className="font-semibold mb-1">详细情况:</p>
+                  <table className="w-full text-xs">
+                    <thead>
+                      <tr className="bg-yellow-200">
+                        <th className="p-1 text-left">线路代码</th>
+                        <th className="p-1 text-center">运单数</th>
+                        <th className="p-1 text-center">总重量(吨)</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {calculationResult.summary.missingPriceDetails.map((detail: any) => (
+                        <tr key={detail.routeCode}>
+                          <td className="p-1 font-mono">{detail.routeCode}</td>
+                          <td className="p-1 text-center">{detail.waybillCount}</td>
+                          <td className="p-1 text-center">{detail.totalWeight}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* 计算说明 */}
       <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">

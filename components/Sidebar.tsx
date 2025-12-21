@@ -1,6 +1,6 @@
 import React from 'react';
 import { NavLink } from 'react-router-dom';
-import { LayoutDashboard, Upload, FileText, ListChecks, Truck, DollarSign, Database, Receipt, BarChart3, Calculator } from 'lucide-react';
+import { LayoutDashboard, Upload, FileText, ListChecks, Truck, DollarSign, Database, Receipt, BarChart3, Calculator, Settings } from 'lucide-react';
 
 const Sidebar: React.FC = () => {
   const navClass = ({ isActive }: { isActive: boolean }) =>
@@ -30,6 +30,7 @@ const Sidebar: React.FC = () => {
           <FileText size={20} />
           <span>合同管理</span>
         </NavLink>
+
         <NavLink to="/waybills" className={navClass} data-order={3}>
           <ListChecks size={20} />
           <span>运单管理</span>

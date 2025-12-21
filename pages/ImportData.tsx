@@ -280,7 +280,7 @@ const ImportData: React.FC = () => {
               ? processed // 覆盖模式：发送所有处理后的数据
               : newWaybills; // 跳过模式：只发送新数据
 
-            const response = await fetch('http://localhost:3003/api/waybills/import', {
+            const response = await fetch('http://localhost:3005/api/waybills/import', {
               method: 'POST',
               headers: {
                 'Content-Type': 'application/json',
@@ -299,7 +299,7 @@ const ImportData: React.FC = () => {
               
               // 重要：保存成功后，从数据库重新获取完整数据
               try {
-                const refreshResponse = await fetch('http://localhost:3003/api/waybills');
+                const refreshResponse = await fetch('http://localhost:3005/api/waybills');
                 const refreshResult = await refreshResponse.json();
                 
                 if (refreshResult.success && refreshResult.data) {
